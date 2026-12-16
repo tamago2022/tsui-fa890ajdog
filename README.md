@@ -4,3 +4,4 @@
 - `data/bookmarks.json` … ブックマークの一覧
 - `data/own-posts.json` … 検索用
 - `data/deepdive-queue.json` … 深掘り待ち
+- `data/emb.json` … 検索用（意味の近さ）
