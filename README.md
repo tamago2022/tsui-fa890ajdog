@@ -5,3 +5,5 @@
 - `data/own-posts.json` … 検索用
 - `data/deepdive-queue.json` … 深掘り待ち
 - `data/emb.json` … 検索用（意味の近さ）
+
+- `data/bookmarks.json` の外国語の投稿には `text_ja`（日本語訳）が入る。表示は本文の下。

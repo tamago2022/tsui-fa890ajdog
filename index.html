@@ -30,6 +30,8 @@ main{max-width:1100px;margin:auto;padding:12px 16px 60px}
 .acts{display:flex;gap:8px;margin-top:auto;padding-top:4px}
 .acts a,.acts button{font-size:13px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 10px;color:var(--ink);text-decoration:none;cursor:pointer}
 .acts a{background:var(--acc);color:#fff;border-color:var(--acc)}
+.ja{font-size:13px;color:#6b5a40;background:#faf3e3;border-left:3px solid var(--line);border-radius:6px;padding:5px 8px;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-line-clamp:8;-webkit-box-orient:vertical;overflow:hidden}
+.ja small{display:block;font-size:11px;color:var(--sub);margin-bottom:1px}
 .score{font-size:11px;color:#b9a888;margin-left:auto}
 #more{display:block;margin:18px auto;padding:10px 22px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:15px}
 .own{font-size:13px;color:var(--sub);display:flex;align-items:center;gap:6px;margin-top:6px}
@@ -55,7 +57,7 @@ function dec(b64,dim){const s=atob(b64),v=new Float32Array(dim);let n=0;for(let 
 const dot=(a,b)=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return s};
 function norm(v){let n=0;for(const x of v)n+=x*x;n=Math.sqrt(n)||1;return v.map(x=>x/n)}
 function terms(q){return [...new Set(q.split(/[\s\u3000、。・,\/]+|(?<=[\u3040-\u30ff\u4e00-\u9fff])(?:について|における|の|と|や|を|に|で|が|は|へ|も)(?=[\u3040-\u30ff\u4e00-\u9fff])/).filter(t=>t&&t.length>=2))].map(t=>t.toLowerCase())}
-function hay(it){return it._h||(it._h=((it.text||'')+' '+(it.author||'')+' '+(it.author_name||'')+' '+(it.tags||[]).join(' ')+' '+((it.link_card&&(it.link_card.title||''))||'')).toLowerCase())}
+function hay(it){return it._h||(it._h=((it.text||'')+' '+(it.author||'')+' '+(it.author_name||'')+' '+(it.tags||[]).join(' ')+' '+((it.link_card&&(it.link_card.title||''))||'')+' '+(it.text_ja||'')).toLowerCase())}
 function kwScore(it,ts,q){if(!ts.length)return 0;const h=hay(it);let m=0;for(const t of ts)if(h.includes(t))m++;return m/ts.length+(q.length>2&&h.includes(q.toLowerCase())?.5:0)}
 async function load(){
  try{const r=await fetch('./data/bookmarks.json',{cache:'no-cache'});const d=await r.json();items=d.items;
@@ -87,7 +89,7 @@ function run(){
  render();ownRun(q);
 }
 function card(x){const it=x.it;const th=it.thumb||(it.link_card&&it.link_card.image)||'';
- return '<div class="card">'+(th?'<img loading="lazy" src="'+esc(th)+'" alt="">':'')+'<div class="cb"><div class="tags">'+(it.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+'</div><div class="txt">'+esc((it.text||'').replace(/https:\/\/t\.co\/\w+/g,'').trim().slice(0,240))+'</div><div class="meta">'+esc(it.author_name||'')+' '+esc(it.author||'')+' ・ '+esc((it.date||'').slice(0,10))+'</div><div class="acts"><a href="'+esc(it.url)+'" target="_blank" rel="noopener">元の投稿を開く</a>'+(vecs.has(it.id)?'<button data-sim="'+esc(it.id)+'">似ている投稿</button>':'')+'</div></div></div>'}
+ return '<div class="card">'+(th?'<img loading="lazy" src="'+esc(th)+'" alt="">':'')+'<div class="cb"><div class="tags">'+(it.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+'</div><div class="txt">'+esc((it.text||'').replace(/https:\/\/t\.co\/\w+/g,'').trim().slice(0,240))+'</div>'+(it.text_ja?'<div class="ja"><small>日本語訳</small>'+esc(it.text_ja.replace(/https:\/\/t\.co\/\w+/g,'').trim().slice(0,400))+'</div>':'')+'<div class="meta">'+esc(it.author_name||'')+' '+esc(it.author||'')+' ・ '+esc((it.date||'').slice(0,10))+'</div><div class="acts"><a href="'+esc(it.url)+'" target="_blank" rel="noopener">元の投稿を開く</a>'+(vecs.has(it.id)?'<button data-sim="'+esc(it.id)+'">似ている投稿</button>':'')+'</div></div></div>'}
 function render(){$('#grid').innerHTML=results.slice(0,shown).map(card).join('');$('#more').hidden=results.length<=shown}
 async function ownRun(q){const el=document.getElementById('ownres');if(el)el.remove();if(!$('#own').checked||!q)return;
  if(!own){try{const r=await fetch('./data/own-posts.json');own=(await r.json()).items}catch(e){return}}
