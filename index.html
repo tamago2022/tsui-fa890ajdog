@@ -14,7 +14,16 @@ h1{font-size:22px;margin:0}h1 small{display:block;font-size:14px;color:var(--acc
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .seg button{border:0;background:#fff;padding:9px 12px;font-size:14px;color:var(--ink)}
 .seg button.on{background:var(--acc);color:#fff}
-.chips{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}
+.chips{display:flex;gap:6px;flex-wrap:wrap;padding:8px 0 2px}
+.subchips{display:flex;gap:6px;flex-wrap:wrap;padding:6px 0 2px;margin-top:4px;border-top:1px dashed var(--line)}
+.subchips:empty{display:none}
+.chip.par{font-weight:600}
+.chip.sub{background:#fff}
+.chip .n{opacity:.65;font-size:11px;margin-left:2px}
+.chip.feel{background:#fbeee6}
+.sep{grid-column:1/-1;font-size:13px;color:var(--sub);margin:10px 0 0;border-top:1px dashed var(--line);padding-top:8px}
+.tag.feel{background:#fbeee6;color:#9a5a2a}
+@media (max-width:600px){.chip{font-size:12px;padding:3px 8px}.bar{padding:8px 10px}}
 .chip{white-space:nowrap;border:1px solid var(--line);background:var(--chip);border-radius:999px;padding:3px 10px;font-size:13px;cursor:pointer}
 .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .rel{font-size:13px;color:var(--sub);margin-top:6px}.rel .chip{background:#fff}
@@ -45,6 +54,7 @@ main{max-width:1100px;margin:auto;padding:12px 16px 60px}
 <div class="row"><input id="q" type="search" placeholder="ひと言で探す（例：高齢者の貧困）" enterkeyhint="search">
 <div class="seg"><button id="mKw">ことば</button><button id="mSem" class="on">意味も</button></div></div>
 <div class="chips" id="chips"></div>
+<div class="subchips" id="subchips"></div>
 <div class="rel" id="rel"></div>
 <label class="own"><input type="checkbox" id="own"> 自分の過去投稿（2016〜2023）も、ことばで探す</label>
 </div></div>
@@ -52,16 +62,53 @@ main{max-width:1100px;margin:auto;padding:12px 16px 60px}
 <script>
 const $=s=>document.querySelector(s);
 let items=[],emb=null,vecs=new Map(),vocab=[],own=null,mode='sem',tag=null,shown=60,results=[],simOf=null;
+let tree=[],aliasGroups=[],parentOf={};
+const FEEL=new Set(['バズ','爆笑・おもしろ','失敗','恥ずかしい話','感動','可愛い','子ども','愛','癒し']);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function dec(b64,dim){const s=atob(b64),v=new Float32Array(dim);let n=0;for(let i=0;i<dim;i++){let x=s.charCodeAt(i);if(x>127)x-=256;v[i]=x;n+=x*x}n=Math.sqrt(n)||1;for(let i=0;i<dim;i++)v[i]/=n;return v}
 const dot=(a,b)=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return s};
 function norm(v){let n=0;for(const x of v)n+=x*x;n=Math.sqrt(n)||1;return v.map(x=>x/n)}
 function terms(q){return [...new Set(q.split(/[\s\u3000、。・,\/]+|(?<=[\u3040-\u30ff\u4e00-\u9fff])(?:について|における|の|と|や|を|に|で|が|は|へ|も)(?=[\u3040-\u30ff\u4e00-\u9fff])/).filter(t=>t&&t.length>=2))].map(t=>t.toLowerCase())}
-function hay(it){return it._h||(it._h=((it.text||'')+' '+(it.author||'')+' '+(it.author_name||'')+' '+(it.tags||[]).join(' ')+' '+((it.link_card&&(it.link_card.title||''))||'')+' '+(it.text_ja||'')).toLowerCase())}
+function hay(it){return it._h||(it._h=((it.text||'')+' '+(it.author||'')+' '+(it.author_name||'')+' '+(it.tags||[]).join(' ')+' '+((it.link_card&&(it.link_card.title||''))||'')+' '+(it.text_ja||'')+' '+(it.aliases||[]).join(' ')).toLowerCase())}
 function kwScore(it,ts,q){if(!ts.length)return 0;const h=hay(it);let m=0;for(const t of ts)if(h.includes(t))m++;return m/ts.length+(q.length>2&&h.includes(q.toLowerCase())?.5:0)}
+function normT(s){s=String(s??'').normalize('NFKC').toLowerCase();let o='';for(const c of s){const k=c.charCodeAt(0);o+=(k>=0x30a1&&k<=0x30f6)?String.fromCharCode(k-0x60):c}return o.replace(/[\s\u3000・･\-_]/g,'')}
+function expandQuery(q){const nq=normT(q);const out=new Set([nq]);if(!nq)return [...out];
+ for(const g of aliasGroups){if(g.some(a=>{const na=normT(a);return na&&na===nq}))g.forEach(a=>out.add(normT(a)))}
+ return [...out].filter(Boolean)}
+function isNameQuery(q){const nq=normT(q);if(!nq)return false;if(aliasGroups.some(g=>g.some(a=>normT(a)===nq)))return true;
+ const k=q.normalize('NFKC').trim();return nq.length<=8&&/^[\u30a0-\u30ff\sA-Za-z0-9・.\-]+$/.test(k)}
+function kwRank(it,vars){
+ const tags=(it.tags||[]).map(normT),als=(it.aliases||[]).map(normT);
+ const body=normT((it.text||'')+' '+(it.text_ja||'')+' '+((it.link_card&&it.link_card.title)||''));
+ const who=normT((it.author||'')+' '+(it.author_name||''));
+ let best=0;
+ for(const v of vars){if(!v)continue;
+  if(als.includes(v)||tags.includes(v))best=Math.max(best,5);
+  else if(als.some(a=>a.includes(v))||tags.some(t=>t.includes(v)))best=Math.max(best,4);
+  else if(body.includes(v))best=Math.max(best,3);
+  else if(who.includes(v))best=Math.max(best,2);
+ }
+ return best}
+function countTag(t){return items.filter(it=>(it.tags||[]).includes(t)).length}
+function parentFor(t){if(!t)return null;if(tree.some(p=>p.name===t))return t;const ps=parentOf[t]||[];return ps[0]||null}
+function renderChips(){
+ const chip=(t,cls)=>'<span class="chip '+cls+(tag===t?' on':'')+'" data-t="'+esc(t)+'">'+esc(t)+' <span class="n">'+countTag(t)+'</span></span>';
+ let h='<span class="chip'+(!tag?' on':'')+'" data-t="">すべて '+items.length+'</span>';
+ const known=new Set();
+ for(const p of tree){known.add(p.name);(p.children||[]).forEach(c=>known.add(c));h+=chip(p.name,'par'+(p.name==='気持ち'?' feel':''))}
+ const extra=[...new Set(items.flatMap(it=>it.tags||[]))].filter(t=>!known.has(t));
+ for(const t of extra)h+=chip(t,'');
+ $('#chips').innerHTML=h;
+ const par=parentFor(tag);const p=tree.find(x=>x.name===par);
+ if(p&&(p.children||[]).length){$('#subchips').innerHTML='<span class="chip sub'+(tag===p.name?' on':'')+'" data-t="'+esc(p.name)+'">'+esc(p.name)+' ぜんぶ <span class="n">'+countTag(p.name)+'</span></span>'+(p.children||[]).map(c=>'<span class="chip sub'+(p.name==='気持ち'?' feel':'')+(tag===c?' on':'')+'" data-t="'+esc(c)+'">'+esc(c)+' <span class="n">'+countTag(c)+'</span></span>').join('')}
+ else $('#subchips').innerHTML='';
+}
 async function load(){
  try{const r=await fetch('./data/bookmarks.json',{cache:'no-cache'});const d=await r.json();items=d.items;
-  const tags=d.tags||[];$('#chips').innerHTML='<span class="chip on" data-t="">すべて '+items.length+'</span>'+tags.map(t=>'<span class="chip" data-t="'+esc(t.name)+'">'+esc(t.name)+' '+t.count+'</span>').join('');
+  tree=(d.categories&&d.categories.tree)||[];parentOf={};for(const p of tree)for(const c of(p.children||[]))(parentOf[c]=parentOf[c]||[]).push(p.name);
+  try{const ra=await fetch('./data/aliases.json',{cache:'no-cache'});if(ra.ok)aliasGroups=(await ra.json()).groups||[]}catch(e){aliasGroups=[]}
+  if(!tree.length){tree=(d.tags||[]).map(t=>({name:t.name,children:[]}))}
+  renderChips();
   $('#info').textContent='ブックマーク '+items.length+'件（更新 '+(d.updated||'').slice(0,16).replace('T',' ')+'）';
  }catch(e){$('#info').innerHTML='<div class="err">データを読み込めませんでした。<button onclick="location.reload()">再読み込み</button></div>';return}
  try{const r=await fetch('./data/emb.json',{cache:'no-cache'});emb=await r.json();for(const[k,v]of Object.entries(emb.items))vecs.set(k,dec(v,emb.dim));vocab=Object.entries(emb.vocab||{}).map(([w,v])=>({w,v:dec(v,emb.dim)}))}catch(e){emb=null;$('#mSem').disabled=true;mode='kw'}
@@ -78,19 +125,27 @@ function run(){
  if(simOf){const base=vecs.get(simOf.id);results=pool.filter(it=>it.id!==simOf.id&&vecs.has(it.id)).map(it=>({it,s:dot(base,vecs.get(it.id))})).sort((a,b)=>b.s-a.s).slice(0,40);
   $('#info').innerHTML='「'+esc((simOf.text||'').slice(0,30))+'…」に似ている投稿 <button onclick="simOf=null;run()">戻る</button>';render();return}
  if(!q){results=pool.map(it=>({it,s:0}));$('#info').textContent=(tag?tag+'：':'すべて：')+results.length+'件（新しい順）';render();ownRun(q);return}
- const ts=terms(q);const kw=pool.map(it=>({it,k:kwScore(it,ts,q)}));const hits=kw.filter(x=>x.k>0).sort((a,b)=>b.k-a.k);
+ const ts=terms(q);const vars=expandQuery(q);
+ const kw=pool.map(it=>{let k=kwScore(it,ts,q);const r=kwRank(it,vars);if(r>0&&k===0)k=0.5;return {it,k,r}});
+ const hits=kw.filter(x=>x.k>0||x.r>0).sort((a,b)=>b.r-a.r||b.k-a.k);
  let qv=null;if(mode==='sem'&&emb)qv=qvec(q,ts,hits.map(x=>x.it));
- if(qv){results=kw.filter(x=>vecs.has(x.it.id)||x.k>0).map(x=>({it:x.it,s:(vecs.has(x.it.id)?dot(qv,vecs.get(x.it.id)):0)+0.25*x.k,k:x.k})).sort((a,b)=>b.s-a.s);
-  results=results.filter((x,i)=>x.k>0||i<40).slice(0,80);
+ if(qv){
+  const nameQ=isNameQuery(q);
+  const exact=hits.filter(x=>x.r>=3);
+  const weak=hits.filter(x=>x.r<3);
+  const hitIds=new Set(hits.map(x=>x.it.id));
+  var sem=[];
+  if(!nameQ){sem=kw.filter(x=>!hitIds.has(x.it.id)&&vecs.has(x.it.id)).map(x=>({it:x.it,s:dot(qv,vecs.get(x.it.id)),k:0,r:0,sem:true})).sort((a,b)=>b.s-a.s).filter(x=>x.s>=0.35).slice(0,30)}
+  results=[...exact,...weak,...sem];
   const rel=vocab.map(x=>({w:x.w,s:dot(qv,x.v)})).filter(x=>!q.includes(x.w)).sort((a,b)=>b.s-a.s).slice(0,8);
   $('#rel').innerHTML='関連のことば：'+rel.map(x=>'<span class="chip" data-q="'+esc(x.w)+'">'+esc(x.w)+'</span>').join(' ');
-  $('#info').textContent='「'+q+'」ことば一致 '+hits.length+'件＋意味の近い投稿（近い順）';}
+  $('#info').textContent='「'+q+'」ことば・名前の一致 '+hits.length+'件'+(sem.length?'＋意味の近い投稿 '+sem.length+'件（下にまとめて表示）':(isNameQuery(q)?'（名前の検索なので、関係ない「意味の近い投稿」は出していません）':''));}
  else{results=hits.map(x=>({it:x.it,s:x.k}));$('#info').textContent='「'+q+'」ことば一致 '+results.length+'件'+(mode==='sem'&&emb?'（意味の検索は、ことばが1件以上当たると、その投稿に近いものも並べます）':'');}
  render();ownRun(q);
 }
 function card(x){const it=x.it;const th=it.thumb||(it.link_card&&it.link_card.image)||'';
- return '<div class="card">'+(th?'<img loading="lazy" src="'+esc(th)+'" alt="">':'')+'<div class="cb"><div class="tags">'+(it.tags||[]).map(t=>'<span class="tag">'+esc(t)+'</span>').join('')+'</div><div class="txt">'+esc((it.text||'').replace(/https:\/\/t\.co\/\w+/g,'').trim().slice(0,240))+'</div>'+(it.text_ja?'<div class="ja"><small>日本語訳</small>'+esc(it.text_ja.replace(/https:\/\/t\.co\/\w+/g,'').trim().slice(0,400))+'</div>':'')+'<div class="meta">'+esc(it.author_name||'')+' '+esc(it.author||'')+' ・ '+esc((it.date||'').slice(0,10))+'</div><div class="acts"><a href="'+esc(it.url)+'" target="_blank" rel="noopener">元の投稿を開く</a>'+(vecs.has(it.id)?'<button data-sim="'+esc(it.id)+'">似ている投稿</button>':'')+'</div></div></div>'}
-function render(){$('#grid').innerHTML=results.slice(0,shown).map(card).join('');$('#more').hidden=results.length<=shown}
+ return '<div class="card">'+(th?'<img loading="lazy" src="'+esc(th)+'" alt="">':'')+'<div class="cb"><div class="tags">'+(it.tags||[]).filter(t=>t!=='気持ち').map(t=>'<span class="tag'+(FEEL.has(t)?' feel':'')+'">'+esc(t)+'</span>').join('')+'</div><div class="txt">'+esc((it.text||'').replace(/https:\/\/t\.co\/\w+/g,'').trim().slice(0,240))+'</div>'+(it.text_ja?'<div class="ja"><small>日本語訳</small>'+esc(it.text_ja.replace(/https:\/\/t\.co\/\w+/g,'').trim().slice(0,400))+'</div>':'')+'<div class="meta">'+esc(it.author_name||'')+' '+esc(it.author||'')+' ・ '+esc((it.date||'').slice(0,10))+'</div><div class="acts"><a href="'+esc(it.url)+'" target="_blank" rel="noopener">元の投稿を開く</a>'+(vecs.has(it.id)?'<button data-sim="'+esc(it.id)+'">似ている投稿</button>':'')+'</div></div></div>'}
+function render(){let h='',sep=false;results.slice(0,shown).forEach(x=>{if(x.sem&&!sep){sep=true;h+='<div class="sep">ここから下は、ことばは入っていないけれど意味が近い投稿</div>'}h+=card(x)});$('#grid').innerHTML=h;$('#more').hidden=results.length<=shown}
 async function ownRun(q){const el=document.getElementById('ownres');if(el)el.remove();if(!$('#own').checked||!q)return;
  if(!own){try{const r=await fetch('./data/own-posts.json');own=(await r.json()).items}catch(e){return}}
  const ts=terms(q);const hs=own.map(it=>({it,k:kwScore(it,ts,q)})).filter(x=>x.k>0).sort((a,b)=>b.k-a.k||(b.it.fav||0)-(a.it.fav||0)).slice(0,40);
@@ -100,7 +155,7 @@ function setMode(m){mode=m;$('#mKw').classList.toggle('on',m==='kw');$('#mSem').
 let tmr;$('#q').addEventListener('input',()=>{clearTimeout(tmr);simOf=null;tmr=setTimeout(run,250)});
 $('#mKw').onclick=()=>{setMode('kw');run()};$('#mSem').onclick=()=>{if(emb){setMode('sem');run()}};
 $('#own').onchange=()=>run();$('#more').onclick=()=>{shown+=60;render()};
-document.addEventListener('click',e=>{const c=e.target.closest('.chip');if(c&&c.dataset.t!==undefined){tag=c.dataset.t||null;document.querySelectorAll('#chips .chip').forEach(x=>x.classList.toggle('on',x===c));simOf=null;run()}
+document.addEventListener('click',e=>{const c=e.target.closest('.chip');if(c&&c.dataset.t!==undefined){tag=c.dataset.t||null;renderChips();simOf=null;run()}
  if(c&&c.dataset.q){$('#q').value=c.dataset.q;simOf=null;run()}
  const s=e.target.closest('[data-sim]');if(s){simOf=items.find(i=>i.id===s.dataset.sim);window.scrollTo(0,0);run()}});
 load();
